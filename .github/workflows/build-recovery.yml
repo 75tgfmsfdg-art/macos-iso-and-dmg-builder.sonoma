@@ -24,9 +24,12 @@ on:
           - 'Mountain Lion'
           - 'Lion'
       release_tag:
-        description: 'Optional: tag the build (e.g., v10.15) to upload it to Releases for long-term storage'
+        description: 'Leave empty: release publication is paused pending separate review'
         required: false
         type: string
+
+permissions:
+  contents: read
 
 jobs:
   build-recovery-iso:
@@ -34,8 +37,16 @@ jobs:
     timeout-minutes: 10
     
     steps:
+      - name: Reject release publication requests
+        if: inputs.release_tag != ''
+        run: |
+          echo "::error::Release publication is paused; leave release_tag empty."
+          exit 1
+
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: System Information
         run: |
@@ -49,7 +60,11 @@ jobs:
       - name: Download macrecovery.py
         run: |
           echo "Downloading macrecovery.py from acidanthera/OpenCorePkg..."
-          curl -sL "https://raw.githubusercontent.com/acidanthera/OpenCorePkg/master/Utilities/macrecovery/macrecovery.py" -o macrecovery.py
+          # OpenCorePkg 1.0.8; BSD-3-Clause. Verify pinned bytes before execution.
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            "https://raw.githubusercontent.com/acidanthera/OpenCorePkg/6fe4d15cb66596d99d8cfedce69d8fc6dad71886/Utilities/macrecovery/macrecovery.py" \
+            -o macrecovery.py
+          printf '%s  %s\n' '3023a9b4ca79a5255d93c00f25ab5df37e6f938b729b797d9ecea56184b17aff' 'macrecovery.py' | shasum -a 256 -c -
 
       - name: Get version info
         id: version_info
@@ -107,9 +122,9 @@ jobs:
           echo "Downloading macOS ${{ steps.version_info.outputs.version_name }} recovery..."
           
           if [ -n "${{ steps.version_info.outputs.os_flag }}" ]; then
-            script -q /dev/null python3 macrecovery.py -b "${{ steps.version_info.outputs.board_id }}" -m "${{ steps.version_info.outputs.model }}" -os "${{ steps.version_info.outputs.os_flag }}" download
+            python3 -E macrecovery.py -b "${{ steps.version_info.outputs.board_id }}" -m "${{ steps.version_info.outputs.model }}" -os "${{ steps.version_info.outputs.os_flag }}" download
           else
-            script -q /dev/null python3 macrecovery.py -b "${{ steps.version_info.outputs.board_id }}" -m "${{ steps.version_info.outputs.model }}" download
+            python3 -E macrecovery.py -b "${{ steps.version_info.outputs.board_id }}" -m "${{ steps.version_info.outputs.model }}" download
           fi
           
           echo "Download completed. Checking files..."
@@ -188,24 +203,12 @@ jobs:
           echo "compressed_file=$ZIP_FILE" >> $GITHUB_OUTPUT
 
       - name: Upload Recovery ISO artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: macOS-${{ steps.version_info.outputs.version_name }}-Recovery-ISO
           path: ${{ steps.compress_iso.outputs.compressed_file }}
           compression-level: 0
           retention-days: 5
-
-      - name: Create Release
-        if: github.event.inputs.release_tag != ''
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          title="macOS ${{ steps.version_info.outputs.version_name }} Recovery"
-          tag=${{ github.event.inputs.release_tag }}
-
-          gh release create $tag \
-            --title "$title" \
-            ${{ steps.compress_iso.outputs.compressed_file }}
 
       - name: Summary
         run: |
